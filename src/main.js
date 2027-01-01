@@ -1,4 +1,16 @@
 import { computeLayout } from './scaling.js';
+import {
+  createInitialState,
+  updateWobble,
+  updateCatchWindow,
+  catchClipboard,
+  stampCurrentCheckpoint,
+  isNearCheckpoint,
+  getCurrentCheckpoint,
+  resetGame,
+  CHECKPOINTS,
+} from './clipboardRules.js';
+import { getButlerLog, START_OVER_LABEL } from './butlerLog.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -35,6 +47,12 @@ function toLogical(clientX, clientY) {
   };
 }
 
+function pointInRect(x, y, rect) {
+  return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+}
+
+let state = createInitialState();
+
 const gerald = {
   x: 500,
   y: 500,
@@ -45,12 +63,18 @@ const gerald = {
   speed: 4,
 };
 
+const startOverRect = { x: 350, y: 495, w: 300, h: 60 };
+
 const keys = new Set();
 window.addEventListener('keydown', (e) => {
   if (['ArrowLeft', 'ArrowRight', 'a', 'A', 'd', 'D'].includes(e.key)) {
     e.preventDefault();
   }
   keys.add(e.key);
+  if ((e.key === ' ' || e.key === 'Enter') && state.tipped && state.catchWindow > 0 && !state.won && !state.lost) {
+    e.preventDefault();
+    catchClipboard(state);
+  }
 });
 window.addEventListener('keyup', (e) => {
   keys.delete(e.key);
@@ -64,15 +88,37 @@ let dragging = false;
 let lastPointerX = 0;
 let pointerMoved = false;
 let pointerMovedThisFrame = false;
+let pointerDir = 0;
 
 canvas.addEventListener('pointerdown', (e) => {
   try {
     canvas.setPointerCapture(e.pointerId);
   } catch (_) {}
   e.preventDefault();
+
+  const pos = toLogical(e.clientX, e.clientY);
+
+  if (state.won || state.lost) {
+    if (pointInRect(pos.x, pos.y, startOverRect)) {
+      resetGame(state);
+      gerald.x = 500;
+      gerald.targetX = null;
+      gerald.moving = false;
+      gerald.wobblePhase = 0;
+    }
+    return;
+  }
+
+  if (state.tipped && state.catchWindow > 0) {
+    catchClipboard(state);
+    dragging = false;
+    pointerMoved = false;
+    lastPointerX = pos.x;
+    return;
+  }
+
   dragging = true;
   pointerMoved = false;
-  const pos = toLogical(e.clientX, e.clientY);
   lastPointerX = pos.x;
   gerald.targetX = null;
 });
@@ -82,19 +128,21 @@ canvas.addEventListener('contextmenu', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  if (!dragging) return;
+  if (!dragging || state.won || state.lost) return;
   const pos = toLogical(e.clientX, e.clientY);
   const dx = pos.x - lastPointerX;
   if (Math.abs(dx) > 0.5) {
-      pointerMoved = true;
-      pointerMovedThisFrame = true;
-    }
+    pointerMoved = true;
+    pointerMovedThisFrame = true;
+    pointerDir = Math.sign(dx);
+  }
   gerald.x += dx;
   gerald.x = Math.min(Math.max(gerald.x, 140), 860);
   lastPointerX = pos.x;
 });
 
 canvas.addEventListener('pointerup', (e) => {
+  if (state.won || state.lost) return;
   if (dragging && !pointerMoved) {
     const pos = toLogical(e.clientX, e.clientY);
     gerald.targetX = pos.x;
@@ -107,16 +155,21 @@ canvas.addEventListener('pointercancel', () => {
 });
 
 function update(dt) {
+  if (state.won || state.lost) return;
+
   let moving = false;
+  let moveDirection = 0;
 
   if (keys.has('ArrowLeft') || keys.has('a') || keys.has('A')) {
     gerald.x -= gerald.speed * dt * 60;
     moving = true;
+    moveDirection = -1;
     gerald.targetX = null;
   }
   if (keys.has('ArrowRight') || keys.has('d') || keys.has('D')) {
     gerald.x += gerald.speed * dt * 60;
     moving = true;
+    moveDirection = 1;
     gerald.targetX = null;
   }
 
@@ -128,6 +181,7 @@ function update(dt) {
     } else {
       gerald.x += Math.sign(diff) * gerald.speed * dt * 60;
       moving = true;
+      moveDirection = Math.sign(diff);
     }
   }
 
@@ -138,27 +192,29 @@ function update(dt) {
   gerald.wobblePhase += dt * (moving ? 10 : 4);
   gerald.y = gerald.baseY + Math.abs(Math.sin(gerald.wobblePhase)) * (moving ? 6 : 2);
   pointerMovedThisFrame = false;
+
+  updateWobble(state, moveDirection, dt);
+  updateCatchWindow(state, dt);
+
+  if (!state.tipped && !state.won && !state.lost && isNearCheckpoint(state, gerald.x)) {
+    stampCurrentCheckpoint(state, gerald.x);
+  }
 }
 
 function drawFort() {
-  // room background
   ctx.fillStyle = '#2a2a40';
   ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
-  // back wall
   ctx.fillStyle = '#6b5b95';
   ctx.fillRect(120, 260, 760, 220);
 
-  // wall trim / wainscot
   ctx.fillStyle = '#53436b';
   ctx.fillRect(120, 260, 760, 20);
 
-  // floor
   const floorY = 520;
   ctx.fillStyle = '#b98a5e';
   ctx.fillRect(0, floorY, LOGICAL_WIDTH, LOGICAL_HEIGHT - floorY);
 
-  // rug
   ctx.fillStyle = '#8e3b3b';
   ctx.beginPath();
   ctx.ellipse(500, 560, 340, 35, 0, 0, Math.PI * 2);
@@ -167,7 +223,6 @@ function drawFort() {
   ctx.lineWidth = 4;
   ctx.stroke();
 
-  // pillow pile (more pillows)
   const pillowColors = ['#ff6f61', '#ffcc5c', '#88d8b0', '#6a4c93', '#f7cac9', '#ffb347', '#8fd3f4'];
   for (let i = 0; i < 12; i++) {
     const x = 160 + (i % 6) * 90 + (i % 2) * 15;
@@ -178,7 +233,6 @@ function drawFort() {
     ctx.fillRect(x + 6, y + 6, 70, 45);
   }
 
-  // velvet rope posts
   const ropeY = 440;
   ctx.strokeStyle = '#b22222';
   ctx.lineWidth = 5;
@@ -197,7 +251,6 @@ function drawFort() {
   ctx.arc(852, ropeY - 12, 8, 0, Math.PI * 2);
   ctx.fill();
 
-  // side table with blue mug on guard duty
   ctx.fillStyle = '#6b4f32';
   ctx.fillRect(780, 490, 60, 30);
   ctx.fillStyle = '#4a3a2e';
@@ -218,8 +271,53 @@ function drawFort() {
   ctx.fillRect(808, 466, 10, 4);
 }
 
+function drawCheckpoints() {
+  const current = getCurrentCheckpoint(state);
+  const currentIndex = state.currentIndex;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (let i = 0; i < state.checkpoints.length; i++) {
+    const cp = state.checkpoints[i];
+    const spill = state.spillStates[i];
+    const x = cp.x;
+    const y = 448;
+
+    if (i === currentIndex && !state.won && !state.lost) {
+      ctx.save();
+      ctx.strokeStyle = '#f2e7c3';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, y, 22, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.beginPath();
+    ctx.arc(x, y, 16, 0, Math.PI * 2);
+    if (spill === 'stamped' || spill === 'spilled-stamped') {
+      ctx.fillStyle = spill === 'stamped' ? '#4caf50' : '#e68a2e';
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText('✓', x, y);
+    } else if (spill === 'spilled') {
+      ctx.fillStyle = '#c62828';
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText('✗', x, y);
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.fill();
+      ctx.fillStyle = '#1a1a2e';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(i + 1, x, y);
+    }
+  }
+}
+
 function drawGerald() {
-  // shadow
   ctx.fillStyle = 'rgba(0,0,0,0.15)';
   ctx.beginPath();
   ctx.ellipse(gerald.x, gerald.y + 12, 30, 8, 0, 0, Math.PI * 2);
@@ -230,19 +328,16 @@ function drawGerald() {
   ctx.translate(gerald.x, gerald.y);
   ctx.rotate(sway);
 
-  // body
   ctx.fillStyle = '#1f1f2e';
   ctx.beginPath();
   ctx.ellipse(0, -40, 22, 38, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // belly
   ctx.fillStyle = '#f2f2f2';
   ctx.beginPath();
   ctx.ellipse(0, -30, 12, 22, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // bow tie
   ctx.fillStyle = '#b22222';
   ctx.fillRect(-12, -52, 8, 8);
   ctx.fillRect(4, -52, 8, 8);
@@ -250,25 +345,21 @@ function drawGerald() {
   ctx.arc(0, -48, 4, 0, Math.PI * 2);
   ctx.fill();
 
-  // head
   ctx.fillStyle = '#ffcc99';
   ctx.beginPath();
   ctx.arc(0, -76, 18, 0, Math.PI * 2);
   ctx.fill();
 
-  // top hat
   ctx.fillStyle = '#111';
   ctx.fillRect(-16, -100, 32, 18);
   ctx.fillRect(-10, -112, 20, 12);
 
-  // eyes
   ctx.fillStyle = '#000';
   ctx.beginPath();
   ctx.arc(-6, -78, 2, 0, Math.PI * 2);
   ctx.arc(6, -78, 2, 0, Math.PI * 2);
   ctx.fill();
 
-  // clipboard
   ctx.save();
   ctx.translate(18, -50);
   ctx.rotate(-0.15);
@@ -281,6 +372,137 @@ function drawGerald() {
   ctx.restore();
 
   ctx.restore();
+}
+
+function drawGeraldBowing() {
+  ctx.fillStyle = 'rgba(0,0,0,0.15)';
+  ctx.beginPath();
+  ctx.ellipse(gerald.x, gerald.y + 12, 30, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.translate(gerald.x, gerald.y);
+  ctx.rotate(0.18);
+
+  ctx.fillStyle = '#1f1f2e';
+  ctx.beginPath();
+  ctx.ellipse(0, -40, 22, 38, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#f2f2f2';
+  ctx.beginPath();
+  ctx.ellipse(0, -30, 12, 22, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#b22222';
+  ctx.fillRect(-12, -52, 8, 8);
+  ctx.fillRect(4, -52, 8, 8);
+  ctx.beginPath();
+  ctx.arc(0, -48, 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffcc99';
+  ctx.beginPath();
+  ctx.arc(4, -64, 18, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#111';
+  ctx.fillRect(-12, -88, 32, 18);
+  ctx.fillRect(-6, -100, 20, 12);
+
+  ctx.fillStyle = '#000';
+  ctx.beginPath();
+  ctx.arc(-2, -66, 2, 0, Math.PI * 2);
+  ctx.arc(10, -66, 2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  ctx.fillStyle = '#f2e7c3';
+  ctx.font = 'bold 18px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText('Gerald bows with full butler dignity.', gerald.x, gerald.y - 120);
+}
+
+function drawText(text, x, y, maxWidth) {
+  const words = text.split(' ');
+  let line = '';
+  let lineY = y;
+  for (const word of words) {
+    const testLine = line ? `${line} ${word}` : word;
+    if (ctx.measureText(testLine).width > maxWidth && line) {
+      ctx.fillText(line, x, lineY);
+      line = word;
+      lineY += 28;
+    } else {
+      line = testLine;
+    }
+  }
+  if (line) {
+    ctx.fillText(line, x, lineY);
+  }
+}
+
+function drawEndScreen() {
+  const log = getButlerLog(state);
+
+  ctx.fillStyle = 'rgba(10,10,20,0.88)';
+  ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#d4af37';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.fillText(state.won ? 'Pillow-Fort Inspection Blessed' : 'Soggy Disgrace at the Fort', 500, 55);
+
+  ctx.fillStyle = '#f2e7c3';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillText('Butler-Voice Incident Log', 500, 110);
+
+  ctx.textAlign = 'left';
+  ctx.font = '16px sans-serif';
+  ctx.fillStyle = '#f2e7c3';
+  let y = 150;
+  if (log.entries.length === 0) {
+    drawText('No incidents. Gerald was the very soul of dignity.', 70, y, 860);
+    y += 40;
+  } else {
+    for (const entry of log.entries) {
+      drawText(entry, 70, y, 860);
+      y += 28 * (Math.ceil(ctx.measureText(entry).width / 860) || 1);
+    }
+    y += 16;
+  }
+
+  drawText(log.sorries, 70, y, 860);
+  y += 32;
+  drawText(log.jar, 70, y, 860);
+  y += 32;
+  drawText(log.badge, 70, y, 860);
+  y += 32;
+  drawText(log.stormQuiet, 70, y, 860);
+
+  ctx.fillStyle = '#d4af37';
+  ctx.fillRect(startOverRect.x, startOverRect.y, startOverRect.w, startOverRect.h);
+  ctx.strokeStyle = '#f2e7c3';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(startOverRect.x, startOverRect.y, startOverRect.w, startOverRect.h);
+  ctx.fillStyle = '#1a1a2e';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(START_OVER_LABEL, startOverRect.x + startOverRect.w / 2, startOverRect.y + startOverRect.h / 2);
+
+  ctx.fillStyle = '#d4af37';
+  ctx.fillRect(735, 60, 190, 80);
+  ctx.strokeStyle = '#f2e7c3';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(735, 60, 190, 80);
+  ctx.fillStyle = '#1a1a2e';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText('LAMINATED', 830, 80);
+  ctx.fillText('BADGE', 830, 100);
 }
 
 function drawUI() {
@@ -296,10 +518,15 @@ function drawUI() {
   ctx.strokeRect(boxX, boxY, boxW, boxH);
   ctx.fillStyle = '#f2f2f2';
   ctx.font = 'bold 20px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
   ctx.fillText("Gerald's Pillow-Fort Inspection", 35, 45);
   ctx.font = '14px sans-serif';
   ctx.fillStyle = '#ddd';
   ctx.fillText('← → / drag / tap to nudge Gerald', 35, 68);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#f2e7c3';
+  ctx.fillText(`Jar: ${state.jar} | Sorries: ${state.unnecessarySorries}`, 970, 30);
   ctx.restore();
 }
 
@@ -311,8 +538,18 @@ function draw() {
   ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * offsetX, dpr * offsetY);
 
   drawFort();
-  drawGerald();
-  drawUI();
+  drawCheckpoints();
+  if (state.won) {
+    drawGeraldBowing();
+  } else {
+    drawGerald();
+  }
+
+  if (state.won || state.lost) {
+    drawEndScreen();
+  } else {
+    drawUI();
+  }
 }
 
 let lastTime = performance.now();
