@@ -64,6 +64,7 @@ const gerald = {
 };
 
 const startOverRect = { x: 350, y: 495, w: 300, h: 60 };
+const readLogAloudRect = { x: 735, y: 160, w: 190, h: 50 };
 
 const keys = new Set();
 window.addEventListener('keydown', (e) => {
@@ -100,11 +101,17 @@ canvas.addEventListener('pointerdown', (e) => {
 
   if (state.won || state.lost) {
     if (pointInRect(pos.x, pos.y, startOverRect)) {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
       resetGame(state);
       gerald.x = 500;
       gerald.targetX = null;
       gerald.moving = false;
       gerald.wobblePhase = 0;
+    }
+    if (pointInRect(pos.x, pos.y, readLogAloudRect)) {
+      readButlerLogAloud();
     }
     return;
   }
@@ -444,6 +451,18 @@ function drawText(text, x, y, maxWidth) {
   }
 }
 
+function readButlerLogAloud() {
+  if (!('speechSynthesis' in window)) return;
+  const log = getButlerLog(state);
+  const lines = [...log.entries, log.sorries, log.jar, log.badge, log.stormQuiet];
+  const utterance = new SpeechSynthesisUtterance(lines.join('. '));
+  utterance.rate = 0.9;
+  utterance.pitch = 0.7;
+  utterance.lang = 'en-GB';
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(utterance);
+}
+
 function drawEndScreen() {
   const log = getButlerLog(state);
 
@@ -503,6 +522,17 @@ function drawEndScreen() {
   ctx.font = 'bold 14px sans-serif';
   ctx.fillText('LAMINATED', 830, 80);
   ctx.fillText('BADGE', 830, 100);
+
+  ctx.fillStyle = '#c9a227';
+  ctx.fillRect(readLogAloudRect.x, readLogAloudRect.y, readLogAloudRect.w, readLogAloudRect.h);
+  ctx.strokeStyle = '#f2e7c3';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(readLogAloudRect.x, readLogAloudRect.y, readLogAloudRect.w, readLogAloudRect.h);
+  ctx.fillStyle = '#1a1a2e';
+  ctx.font = 'bold 15px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Read Log Aloud', readLogAloudRect.x + readLogAloudRect.w / 2, readLogAloudRect.y + readLogAloudRect.h / 2);
 }
 
 function drawUI() {
