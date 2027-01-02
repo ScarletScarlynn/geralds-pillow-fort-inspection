@@ -8,9 +8,9 @@ import {
   isNearCheckpoint,
   getCurrentCheckpoint,
   resetGame,
-  CHECKPOINTS,
 } from './clipboardRules.js';
 import { getButlerLog, START_OVER_LABEL } from './butlerLog.js';
+import { playStamp, playCatch, playHonk } from './audio.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -54,7 +54,7 @@ function pointInRect(x, y, rect) {
 let state = createInitialState();
 
 const gerald = {
-  x: 500,
+  x: 480,
   y: 500,
   baseY: 500,
   wobblePhase: 0,
@@ -67,6 +67,7 @@ const startOverRect = { x: 350, y: 495, w: 300, h: 60 };
 const readLogAloudRect = { x: 735, y: 160, w: 190, h: 50 };
 
 const keys = new Set();
+let lastHonkSide = 0;
 window.addEventListener('keydown', (e) => {
   if (['ArrowLeft', 'ArrowRight', 'a', 'A', 'd', 'D'].includes(e.key)) {
     e.preventDefault();
@@ -75,6 +76,7 @@ window.addEventListener('keydown', (e) => {
   if ((e.key === ' ' || e.key === 'Enter') && state.tipped && state.catchWindow > 0 && !state.won && !state.lost) {
     e.preventDefault();
     catchClipboard(state);
+    playCatch();
   }
 });
 window.addEventListener('keyup', (e) => {
@@ -105,7 +107,7 @@ canvas.addEventListener('pointerdown', (e) => {
         window.speechSynthesis.cancel();
       }
       resetGame(state);
-      gerald.x = 500;
+      gerald.x = 480;
       gerald.targetX = null;
       gerald.moving = false;
       gerald.wobblePhase = 0;
@@ -118,6 +120,7 @@ canvas.addEventListener('pointerdown', (e) => {
 
   if (state.tipped && state.catchWindow > 0) {
     catchClipboard(state);
+    playCatch();
     dragging = false;
     pointerMoved = false;
     lastPointerX = pos.x;
@@ -192,9 +195,21 @@ function update(dt) {
     }
   }
 
-  if (pointerMovedThisFrame) moving = true;
+  if (pointerMovedThisFrame) {
+    moving = true;
+    moveDirection = pointerDir;
+  }
 
   gerald.x = Math.min(Math.max(gerald.x, 140), 860);
+
+  const boundary = gerald.x <= 140 ? -1 : gerald.x >= 860 ? 1 : 0;
+  if (boundary !== 0 && lastHonkSide !== boundary) {
+    playHonk();
+    lastHonkSide = boundary;
+  } else if (boundary === 0) {
+    lastHonkSide = 0;
+  }
+
   gerald.moving = moving;
   gerald.wobblePhase += dt * (moving ? 10 : 4);
   gerald.y = gerald.baseY + Math.abs(Math.sin(gerald.wobblePhase)) * (moving ? 6 : 2);
@@ -205,6 +220,7 @@ function update(dt) {
 
   if (!state.tipped && !state.won && !state.lost && isNearCheckpoint(state, gerald.x)) {
     stampCurrentCheckpoint(state, gerald.x);
+    playStamp();
   }
 }
 
@@ -537,25 +553,39 @@ function drawEndScreen() {
 
 function drawUI() {
   ctx.save();
+  const titleSize = Math.min(48, Math.max(24, 24 / scale));
+  const subSize = Math.min(30, Math.max(16, 16 / scale));
+  const jarSize = Math.min(28, Math.max(14, 14 / scale));
+
   ctx.fillStyle = 'rgba(20,20,30,0.6)';
   const boxX = 20;
   const boxY = 20;
-  const boxW = 420;
-  const boxH = 70;
+  ctx.font = `bold ${titleSize}px sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const title = "Gerald's Pillow-Fort Inspection";
+  const titleWidth = ctx.measureText(title).width;
+  ctx.font = `${subSize}px sans-serif`;
+  const sub = '← → / drag / tap to nudge Gerald';
+  const subWidth = ctx.measureText(sub).width;
+  const boxW = Math.max(titleWidth, subWidth) + 30;
+  const boxH = titleSize + subSize + 20;
   ctx.fillRect(boxX, boxY, boxW, boxH);
   ctx.strokeStyle = '#d4af37';
   ctx.lineWidth = 2;
   ctx.strokeRect(boxX, boxY, boxW, boxH);
+
   ctx.fillStyle = '#f2f2f2';
-  ctx.font = 'bold 20px sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillText("Gerald's Pillow-Fort Inspection", 35, 45);
-  ctx.font = '14px sans-serif';
+  ctx.font = `bold ${titleSize}px sans-serif`;
+  ctx.fillText(title, boxX + 15, boxY + 5);
+  ctx.font = `${subSize}px sans-serif`;
   ctx.fillStyle = '#ddd';
-  ctx.fillText('← → / drag / tap to nudge Gerald', 35, 68);
+  ctx.fillText(sub, boxX + 15, boxY + 5 + titleSize + 5);
+
   ctx.textAlign = 'right';
+  ctx.textBaseline = 'top';
   ctx.fillStyle = '#f2e7c3';
+  ctx.font = `${jarSize}px sans-serif`;
   ctx.fillText(`Jar: ${state.jar} | Sorries: ${state.unnecessarySorries}`, 970, 30);
   ctx.restore();
 }
