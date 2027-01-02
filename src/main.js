@@ -1,4 +1,5 @@
 import { computeLayout } from './scaling.js';
+import { playStamp, playCatch, playHonk } from './audio.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -42,7 +43,8 @@ const gerald = {
   wobblePhase: 0,
   moving: false,
   targetX: null,
-  speed: 4,
+  pointerTargetX: null,
+  speed: 5,
 };
 
 const keys = new Set();
@@ -75,6 +77,7 @@ canvas.addEventListener('pointerdown', (e) => {
   const pos = toLogical(e.clientX, e.clientY);
   lastPointerX = pos.x;
   gerald.targetX = null;
+  gerald.pointerTargetX = pos.x;
 });
 
 canvas.addEventListener('contextmenu', (e) => {
@@ -89,40 +92,56 @@ canvas.addEventListener('pointermove', (e) => {
       pointerMoved = true;
       pointerMovedThisFrame = true;
     }
-  gerald.x += dx;
-  gerald.x = Math.min(Math.max(gerald.x, 140), 860);
+  gerald.pointerTargetX = pos.x;
   lastPointerX = pos.x;
 });
 
 canvas.addEventListener('pointerup', (e) => {
-  if (dragging && !pointerMoved) {
+  if (dragging) {
     const pos = toLogical(e.clientX, e.clientY);
-    gerald.targetX = pos.x;
+    if (!pointerMoved) {
+      gerald.targetX = pos.x;
+    } else {
+      gerald.targetX = null;
+    }
   }
+  gerald.pointerTargetX = null;
   dragging = false;
 });
 
 canvas.addEventListener('pointercancel', () => {
   dragging = false;
+  gerald.pointerTargetX = null;
 });
 
 function update(dt) {
   let moving = false;
 
-  if (keys.has('ArrowLeft') || keys.has('a') || keys.has('A')) {
-    gerald.x -= gerald.speed * dt * 60;
+  const left = keys.has('ArrowLeft') || keys.has('a') || keys.has('A');
+  const right = keys.has('ArrowRight') || keys.has('d') || keys.has('D');
+
+  if (left || right) {
+    if (left) gerald.x -= gerald.speed * dt * 60;
+    if (right) gerald.x += gerald.speed * dt * 60;
     moving = true;
     gerald.targetX = null;
+    gerald.pointerTargetX = null;
   }
-  if (keys.has('ArrowRight') || keys.has('d') || keys.has('D')) {
-    gerald.x += gerald.speed * dt * 60;
-    moving = true;
-    gerald.targetX = null;
+
+  if (gerald.pointerTargetX !== null) {
+    const diff = gerald.pointerTargetX - gerald.x;
+    if (Math.abs(diff) < 2) {
+      gerald.x = gerald.pointerTargetX;
+      gerald.pointerTargetX = null;
+    } else {
+      gerald.x += Math.sign(diff) * gerald.speed * dt * 60;
+      moving = true;
+    }
   }
 
   if (gerald.targetX !== null) {
     const diff = gerald.targetX - gerald.x;
-    if (Math.abs(diff) < 4) {
+    if (Math.abs(diff) < 2) {
       gerald.x = gerald.targetX;
       gerald.targetX = null;
     } else {
