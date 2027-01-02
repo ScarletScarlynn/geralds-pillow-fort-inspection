@@ -1,5 +1,6 @@
 import { computeLayout } from './scaling.js';
 import { playStamp, playCatch, playHonk } from './audio.js';
+import { createInitialState, processCheckpoints } from './rules.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -37,22 +38,26 @@ function toLogical(clientX, clientY) {
 }
 
 const gerald = {
-  x: 500,
+  x: 480,
   y: 500,
   baseY: 500,
   wobblePhase: 0,
   moving: false,
   targetX: null,
   pointerTargetX: null,
-  speed: 5,
+  speed: 14,
 };
 
+const geraldState = createInitialState();
+
 const keys = new Set();
+let interactionStarted = false;
 window.addEventListener('keydown', (e) => {
   if (['ArrowLeft', 'ArrowRight', 'a', 'A', 'd', 'D'].includes(e.key)) {
     e.preventDefault();
   }
   keys.add(e.key);
+  interactionStarted = true;
 });
 window.addEventListener('keyup', (e) => {
   keys.delete(e.key);
@@ -73,6 +78,7 @@ canvas.addEventListener('pointerdown', (e) => {
   } catch (_) {}
   e.preventDefault();
   dragging = true;
+  interactionStarted = true;
   pointerMoved = false;
   const pos = toLogical(e.clientX, e.clientY);
   lastPointerX = pos.x;
@@ -129,14 +135,9 @@ function update(dt) {
   }
 
   if (gerald.pointerTargetX !== null) {
-    const diff = gerald.pointerTargetX - gerald.x;
-    if (Math.abs(diff) < 2) {
-      gerald.x = gerald.pointerTargetX;
-      gerald.pointerTargetX = null;
-    } else {
-      gerald.x += Math.sign(diff) * gerald.speed * dt * 60;
-      moving = true;
-    }
+    gerald.x = gerald.pointerTargetX;
+    gerald.pointerTargetX = null;
+    moving = true;
   }
 
   if (gerald.targetX !== null) {
@@ -157,6 +158,15 @@ function update(dt) {
   gerald.wobblePhase += dt * (moving ? 10 : 4);
   gerald.y = gerald.baseY + Math.abs(Math.sin(gerald.wobblePhase)) * (moving ? 6 : 2);
   pointerMovedThisFrame = false;
+
+  if (interactionStarted) {
+    const events = processCheckpoints(geraldState, gerald.x, 140, 860);
+    for (const event of events) {
+      if (event === 'stamp') playStamp();
+      else if (event === 'catch') playCatch();
+      else if (event === 'honk') playHonk();
+    }
+  }
 }
 
 function drawFort() {
@@ -307,18 +317,26 @@ function drawUI() {
   ctx.fillStyle = 'rgba(20,20,30,0.6)';
   const boxX = 20;
   const boxY = 20;
-  const boxW = 420;
-  const boxH = 70;
+  const titleSize = Math.max(24, 18 / scale);
+  const subSize = Math.max(16, 12 / scale);
+  ctx.font = `bold ${titleSize}px sans-serif`;
+  const title = "Gerald's Pillow-Fort Inspection";
+  const titleWidth = ctx.measureText(title).width;
+  ctx.font = `${subSize}px sans-serif`;
+  const sub = '← → / drag / tap to nudge Gerald';
+  const subWidth = ctx.measureText(sub).width;
+  const boxW = Math.max(titleWidth, subWidth) + 30;
+  const boxH = titleSize + subSize + 20;
   ctx.fillRect(boxX, boxY, boxW, boxH);
   ctx.strokeStyle = '#d4af37';
   ctx.lineWidth = 2;
   ctx.strokeRect(boxX, boxY, boxW, boxH);
   ctx.fillStyle = '#f2f2f2';
-  ctx.font = 'bold 20px sans-serif';
-  ctx.fillText("Gerald's Pillow-Fort Inspection", 35, 45);
-  ctx.font = '14px sans-serif';
+  ctx.font = `bold ${titleSize}px sans-serif`;
+  ctx.fillText(title, boxX + 15, boxY + titleSize + 5);
+  ctx.font = `${subSize}px sans-serif`;
   ctx.fillStyle = '#ddd';
-  ctx.fillText('← → / drag / tap to nudge Gerald', 35, 68);
+  ctx.fillText(sub, boxX + 15, boxY + titleSize + 5 + subSize + 3);
   ctx.restore();
 }
 
