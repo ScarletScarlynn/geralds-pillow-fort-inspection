@@ -8,7 +8,6 @@ import {
   isNearCheckpoint,
   getCurrentCheckpoint,
   resetGame,
-  CHECKPOINTS,
 } from './clipboardRules.js';
 import { getButlerLog, START_OVER_LABEL } from './butlerLog.js';
 import { playStamp, playCatch, playHonk } from './audio.js';
@@ -196,7 +195,10 @@ function update(dt) {
     }
   }
 
-  if (pointerMovedThisFrame) moving = true;
+  if (pointerMovedThisFrame) {
+    moving = true;
+    moveDirection = pointerDir;
+  }
 
   gerald.x = Math.min(Math.max(gerald.x, 140), 860);
 
